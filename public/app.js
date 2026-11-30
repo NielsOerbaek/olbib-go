@@ -218,8 +218,14 @@ async function viewLoans(alive) {
 
   const otherCount = d.digital.length - audio.length + d.physical.length + d.reservations.length;
   const anyLate = d.physical.some((l) => daysUntil(l.dueDate) <= 3) || d.reservations.some((r) => r.state === 'readyForPickup');
+  const q = d.quota;
+  const per = q && q.months === 1 && !q.days ? ' denne måned' : '';
+  const quota = !q ? ''
+    : q.used >= q.max ? `<p class="quota full">Du har brugt alle ${q.max} lån af lydbøger${per}.</p>`
+    : `<p class="quota">Du har lånt ${q.used} af ${q.max} lydbøger${per}.</p>`;
   view.innerHTML = `
     <h2>Dine lydbøger</h2>
+    ${quota}
     ${grid ? `<div class="grid">${grid}</div>`
       : '<div class="empty-box"><p>Du har ingen lydbøger lånt lige nu.</p><a class="btn audio" href="#/search">' + ICON.ears + 'Find en lydbog</a></div>'}
     ${otherCount ? `<details class="more" id="more"${localStorage.getItem('moreOpen') === '1' ? ' open' : ''}>

@@ -133,6 +133,15 @@ function rateLimit(req, group) {
 }
 
 // ---------- routes ----------
+// How many of the period's audiobook loans are used, e.g. { used: 2, max: 7, months: 1, days: 0 }. null if GO doesn't say.
+const audiobookQuota = (r) => {
+  const q = r?.loan_quotas?.[0];
+  const max = q?.max_user_loans?.audiobook, used = q?.current_monthly_loans?.audiobook;
+  if (!Number.isFinite(max) || !Number.isFinite(used)) return null;
+  const period = q.max_user_loans_period?.audiobook ?? {};
+  return { used, max, months: period.months ?? null, days: period.days ?? null };
+};
+
 const routes = [
   ['POST', /^\/api\/login$/, async (req, res) => {
     const ip = clientIp(req);
@@ -193,8 +202,9 @@ const routes = [
   }],
   ['GET', /^\/api\/loans$/, async (req, res) => {
     const go = await clientFor(req, res);
-    const [phys, resv, dig, fees] = await Promise.all([
+    const [phys, resv, dig, fees, quotas] = await Promise.all([
       go.fbsLoans(), go.fbsReservations(), go.site.digital ? go.digitalLoans() : { loans: [] }, go.fbsFees().catch(() => []),
+      go.site.digital ? go.quotas().catch(() => null) : null,
     ]);
     const active = dig.loans.filter((l) => l.active);
     const [works, products] = await Promise.all([
@@ -215,6 +225,7 @@ const routes = [
         work: works[r.recordId] ?? { title: 'Ukendt titel' },
       })),
       fees: fees.reduce((sum, f) => sum + (f.amount ?? 0), 0),
+      quota: audiobookQuota(quotas),
     });
   }],
   ['DELETE', /^\/api\/reservations\/(\d+)$/, async (req, res, m) => {
