@@ -56,15 +56,27 @@ const prox = (u) => (u ? `/api/cover?u=${encodeURIComponent(u)}` : null);
 const coverOf = (m) => prox(m?.cover?.small?.url ?? m?.cover?.thumbnail ?? null);
 const faustOf = (pid) => pid?.split(':')[1];
 const DIGITAL = { EBOOK: 'ebook', AUDIO_BOOK_ONLINE: 'audiobook' };
+const AUDIO_CODE = 'AUDIO_BOOK_ONLINE';
+const TYPES = { audiobook: ['lydbog (online)'], ebook: ['e-bog'], book: ['bog'] };
 
 function teaser(w) {
   if (!w) return null;
   const all = w.manifestations?.all ?? [];
+  // workYear is when the work was written, which reads oddly for an audiobook of an old
+  // book (a 2026 recording of an 1879 play). Browsing what is new wants the audiobook's
+  // own publication year, so report that alongside it.
+  const audioYears = all
+    .filter((m) => first(m.materialTypes)?.materialTypeSpecific?.code === AUDIO_CODE)
+    .map((m) => m.edition?.publicationYear?.display)
+    .filter(Boolean)
+    .sort();
   return {
     id: w.workId,
     title: first(w.titles?.full) ?? '',
     creators: (w.creators ?? []).map((c) => c.display),
     year: w.workYear?.display ?? null,
+    audioYear: audioYears.at(-1) ?? null,
+    ages: all.map((m) => first(m.audience?.ages)?.display).find(Boolean) ?? null,
     types: [...new Set((w.materialTypes ?? []).map((t) => t.materialTypeSpecific?.display).filter(Boolean))],
     cover: coverOf(w.manifestations?.bestRepresentation) ?? coverOf(all.find((m) => coverOf(m))),
   };
@@ -142,6 +154,26 @@ const audiobookQuota = (r) => {
   return { used, max, months: period.months ?? null, days: period.days ?? null };
 };
 
+// ---------- explore: new audiobooks for one age ----------
+// The catalogue's age facet has one bucket per year from 2 to 16, spelled "for 8 år", and a
+// bucket holds every book whose own age range covers that year — so the age somebody types
+// maps straight onto a single bucket. Above 16 there is no bucket, so ask for adult material
+// instead (the filter wants the Danish label, not the FOR_ADULTS code). The catalogue has no
+// browse without a search term, and '*' matches everything, which is as close as it gets.
+// The age is a query parameter and nothing else: never logged, never stored.
+const AGE_MIN = 2, AGE_MAX = 16;
+const MATCH_ALL = '*';
+const NEW_YEARS = 2; // this year and last one count as new
+
+const ageFilter = (age) => (age > AGE_MAX
+  ? { childrenOrAdults: ['til voksne'] }
+  : { age: [`for ${Math.max(AGE_MIN, age)} år`] });
+
+const newYears = () => {
+  const now = new Date().getFullYear();
+  return Array.from({ length: NEW_YEARS }, (_, i) => String(now - i));
+};
+
 const routes = [
   ['POST', /^\/api\/login$/, async (req, res) => {
     const ip = clientIp(req);
@@ -182,9 +214,20 @@ const routes = [
     const go = await clientFor(req, res);
     const q = url.searchParams.get('q')?.trim();
     if (!q) return json(res, 200, { hitcount: 0, works: [] });
-    const TYPES = { audiobook: ['lydbog (online)'], ebook: ['e-bog'], book: ['bog'] };
     const { search } = await go.search(q, Number(url.searchParams.get('offset') ?? 0), 20, TYPES[url.searchParams.get('type')] ?? null);
     json(res, 200, { hitcount: search.hitcount, works: search.works.map(teaser) });
+  }],
+  ['GET', /^\/api\/explore$/, async (req, res, _m, url) => {
+    const raw = url.searchParams.get('age');
+    const age = Number(raw);
+    if (!raw || !Number.isInteger(age) || age < 0 || age > 120) throw new HttpError(400, 'Angiv en alder.');
+    const go = await clientFor(req, res);
+    const { search } = await go.search(MATCH_ALL, Number(url.searchParams.get('offset') ?? 0), 20, TYPES.audiobook,
+      { ...ageFilter(age), year: newYears() });
+    json(res, 200, {
+      hitcount: search.hitcount,
+      works: search.works.map((w) => { const t = teaser(w); return { ...t, year: t.audioYear ?? t.year }; }),
+    });
   }],
   ['GET', /^\/api\/work\/([^/]+)$/, async (req, res, m) => {
     const go = await clientFor(req, res);

@@ -108,6 +108,11 @@ fragment ManifestationSearchPageTeaser on Manifestation {
   ...ManifestationIdentifiers
   ...ManifestationCover
   ...ManifestationDetails
+  audience {
+    ages {
+      display
+    }
+  }
 }
 fragment WorkMaterialTypes on Work {
   materialTypes {

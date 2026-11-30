@@ -79,9 +79,14 @@ export class GoClient {
     branchCache.set(this.site.id, { at: Date.now(), ids });
     return ids;
   }
-  async search(q, offset = 0, limit = 20, materialTypes = null) {
+  // extra: further catalogue filters (age, year, ...) used for browsing, see /api/explore.
+  async search(q, offset = 0, limit = 20, materialTypes = null, extra = null) {
     const branchId = await this.branches();
-    const filters = { ...(branchId.length ? { branchId } : {}), ...(materialTypes ? { materialTypesSpecific: materialTypes } : {}) };
+    const filters = {
+      ...(branchId.length ? { branchId } : {}),
+      ...(materialTypes ? { materialTypesSpecific: materialTypes } : {}),
+      ...extra,
+    };
     return this.fbi('searchWithPagination', { q: { all: q }, offset, limit, filters });
   }
   work(wid) { return this.fbi('getMaterial', { wid }); }

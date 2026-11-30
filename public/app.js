@@ -109,6 +109,7 @@ async function render() {
   try {
     if (route === 'login') return await viewLogin(alive);
     if (route === 'search') return await viewSearch(decodeURIComponent(arg || ''), alive);
+    if (route === 'explore') return await viewExplore(alive);
     if (route === 'work') return await viewWork(decodeURIComponent(arg), alive);
     if (route === 'listen') return await viewListen(arg, alive);
     if (route === 'read') return viewRead();
@@ -252,6 +253,9 @@ const sortTypes = (types) => {
   const seen = new Set();
   return [...types].sort((a, b) => rank(a) - rank(b)).filter((t) => { const k = kindOf(t) ?? t; if (seen.has(k)) return false; seen.add(k); return true; });
 };
+const rowCard = (w, { age = false } = {}) => `<a class="row" href="#/work/${encodeURIComponent(w.id)}">
+  ${coverImg(w.cover)}<div class="meta"><div class="t">${esc(w.title)}</div><div class="s">${esc(w.creators.join(', '))}${w.year ? ', ' + esc(w.year) : ''}</div>
+  <div class="chips">${sortTypes(w.types).map(kindChip).join('')}${age && w.ages ? `<span class="chip sun">${esc(w.ages)} år</span>` : ''}</div></div></a>`;
 const FILTERS = [['audiobook', 'Lydbøger'], ['', 'Alt']];
 // Search as you type: debounced, and only the newest query may paint results.
 async function viewSearch(q, alive) {
@@ -278,9 +282,7 @@ async function viewSearch(q, alive) {
       if (!r.works.length) { results.innerHTML = '<p class="empty">Ingen bøger matcher. Prøv et andet ord.</p>'; return; }
       results.innerHTML = `<p class="count">${r.hitcount} ${r.hitcount === 1 ? 'resultat' : 'resultater'}</p><div class="rows" id="hits"></div>`;
     }
-    $('#hits').insertAdjacentHTML('beforeend', r.works.map((w) => `<a class="row" href="#/work/${encodeURIComponent(w.id)}">
-      ${coverImg(w.cover)}<div class="meta"><div class="t">${esc(w.title)}</div><div class="s">${esc(w.creators.join(', '))}${w.year ? ', ' + esc(w.year) : ''}</div>
-      <div class="chips">${sortTypes(w.types).map(kindChip).join('')}</div></div></a>`).join(''));
+    $('#hits').insertAdjacentHTML('beforeend', r.works.map((w) => rowCard(w)).join(''));
     offset += r.works.length;
     if (offset < r.hitcount && r.works.length) {
       results.insertAdjacentHTML('beforeend', '<p style="text-align:center;margin-top:18px"><button class="btn" id="more">Vis flere</button></p>');
@@ -318,6 +320,84 @@ async function viewSearch(q, alive) {
   input.oninput = () => { clearTimeout(timer); timer = setTimeout(() => run(input.value), 350); };
   $('form', view).onsubmit = (e) => { e.preventDefault(); clearTimeout(timer); input.blur(); run(input.value); };
   if (q) await run(q); else input.focus();
+}
+
+// ---------- explore ----------
+// Pick an age, get the audiobooks the libraries have published for that age this year and
+// last. The age lives in localStorage and never leaves the device except as ?age= on the
+// request, so coming back here is one tap.
+const AGE_MIN = 2, AGE_MAX = 16, ADULT = 99, AGE_KEY = 'exploreAge';
+const AGE_CHIPS = [...Array(AGE_MAX - AGE_MIN + 1)].map((_, i) => [String(AGE_MIN + i), AGE_MIN + i]).concat([['Voksen', ADULT]]);
+
+async function viewExplore(alive) {
+  chrome({ tab: 'explore' });
+  const saved = localStorage.getItem(AGE_KEY);
+  let age = /^\d{1,3}$/.test(saved ?? '') && Number(saved) <= 120 ? Number(saved) : null;
+  view.innerHTML = `
+    <h2>Nye lydbøger</h2>
+    <form class="agebar">
+      <label for="age">Alder</label>
+      <input id="age" type="tel" inputmode="numeric" placeholder="fx 8" enterkeyhint="go" autocomplete="off" value="${age === null || age > AGE_MAX ? '' : age}">
+      <button class="btn small" type="submit">Vis</button>
+    </form>
+    <div class="filters" role="radiogroup" aria-label="Alder">${AGE_CHIPS.map(([label, v]) =>
+      `<button type="button" role="radio" class="filter" data-age="${v}">${esc(label)}</button>`).join('')}</div>
+    <div id="results"></div>`;
+  const input = $('#age'); const results = $('#results');
+  let seq = 0; let offset = 0;
+
+  // an age above the oldest bucket is adult material, below the youngest is the youngest bucket
+  const chipFor = (a) => (a > AGE_MAX ? ADULT : Math.max(AGE_MIN, a));
+  const markChips = () => view.querySelectorAll('.filter').forEach((b) => {
+    const on = age !== null && Number(b.dataset.age) === chipFor(age);
+    b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+  });
+
+  const paint = (r, append) => {
+    if (!append) {
+      if (!r.works.length) { results.innerHTML = '<p class="empty">Ingen nye lydbøger for den alder lige nu.</p>'; return; }
+      results.innerHTML = `<p class="count">${r.hitcount} ${r.hitcount === 1 ? 'ny lydbog' : 'nye lydbøger'}</p><div class="rows" id="hits"></div>`;
+    }
+    $('#hits').insertAdjacentHTML('beforeend', r.works.map((w) => rowCard(w, { age: age <= AGE_MAX })).join(''));
+    offset += r.works.length;
+    if (offset < r.hitcount && r.works.length) {
+      results.insertAdjacentHTML('beforeend', '<p style="text-align:center;margin-top:18px"><button class="btn" id="more">Vis flere</button></p>');
+      $('#more').onclick = async (e) => {
+        const btn = e.currentTarget; const done = busy(btn, 'Henter'); const my = seq;
+        try {
+          const r2 = await api('GET', `/explore?age=${age}&offset=${offset}`);
+          if (my !== seq || !alive()) return;
+          btn.parentElement.remove(); paint(r2, true);
+        } catch (err) { toast(err.message); done(); }
+      };
+    }
+  };
+
+  const ask = () => { results.innerHTML = '<p class="empty">Skriv din alder, så finder vi nye lydbøger til dig.</p>'; };
+
+  const run = async (next, shown = null) => {
+    if (!Number.isInteger(next) || next < 0 || next > 120) return ask();
+    age = next; localStorage.setItem(AGE_KEY, String(age));
+    input.value = shown ?? (age > AGE_MAX ? '' : String(age)); markChips();
+    offset = 0; const my = ++seq;
+    results.innerHTML = spinner('Henter nye lydbøger');
+    try {
+      const r = await api('GET', `/explore?age=${age}&offset=0`);
+      if (my !== seq || !alive()) return;
+      paint(r, false);
+    } catch (e) {
+      if (my === seq && alive()) results.innerHTML = `<p class="err">${esc(e.message)}</p>`;
+    }
+  };
+
+  view.querySelectorAll('.filter').forEach((b) => (b.onclick = () => run(Number(b.dataset.age))));
+  $('form', view).onsubmit = (e) => {
+    e.preventDefault(); input.blur();
+    const typed = input.value.trim();
+    run(/^\d{1,3}$/.test(typed) ? Number(typed) : NaN, typed);
+  };
+  markChips();
+  if (age === null) { ask(); input.focus(); } else await run(age);
 }
 
 async function viewWork(id, alive) {

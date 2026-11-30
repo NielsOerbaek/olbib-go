@@ -201,6 +201,11 @@ input[type=password], input[type=search], input[type=tel] {
 .quota { color: var(--ink-soft); margin: -6px 2px 14px; }
 .quota.full { color: var(--ink); font-weight: 600; }
 
+/* ---------- explore ---------- */
+.agebar { display: flex; align-items: center; gap: 10px; margin: 4px 0 16px; }
+.agebar label { font-weight: 650; }
+.agebar input[type=tel] { width: 4.5em; box-shadow: var(--pop); text-align: center; }
+
 /* ---------- work ---------- */
 .work-head { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 14px 0 6px; }
 .work-head h2 { font-size: 26px; line-height: 1.15; margin: 26px 0 4px; }
@@ -279,7 +284,13 @@ input[type=password], input[type=search], input[type=tel] {
   min-width: 84px; padding: 7px 10px 6px; border-radius: 999px;
   text-decoration: none; color: var(--ink); font: 600 13px/1 var(--round);
 }
+#dock a span { white-space: nowrap; }
 #dock a svg { width: 23px; height: 23px; }
+/* four tabs still have to fit the narrow phones this app is built for */
+@media (max-width: 379px) {
+  #dock a { min-width: 66px; padding: 7px 6px 6px; font-size: 12px; }
+  #dock a svg { width: 21px; height: 21px; }
+}
 #dock a.on { background: var(--ink); color: #fff; }
 #dock a.on svg { stroke: var(--sun); }
 

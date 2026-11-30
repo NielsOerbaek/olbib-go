@@ -27,6 +27,7 @@ Olbib Go er den vej ind, og den handler om lydbøger. Det er en simpel webapp, d
 - **Logge ind** i sin egen kommune med lånernummer eller CPR og pinkode. Man forbliver logget ind på telefonen.
 - **Dine lydbøger** står øverst i to kolonner, med hvor langt man er nået.
 - **Søge** efter lydbøger mens man skriver. Filteret "Alt" viser også andre formater.
+- **Udforske** nye lydbøger for en alder: skriv alderen, eller tryk på den, og få de lydbøger til den aldersgruppe, der er udkommet i år og sidste år. "Voksen" viser voksenmaterialer.
 - **Låne** lydbøger.
 - **Lytte:** ±30 sekunder, afspilningshastighed, husker hvor man kom til, styring fra låseskærmen og en søvntimer.
 - **Andre lån** (e-bøger, hjemlånte bøger og reserveringer) står i en sammenfoldet liste nedenunder. Man kan se dem og slette reserveringer.
@@ -48,7 +49,7 @@ Kort sagt: **serveren gemmer ingenting om brugerne.** Alt om et login ligger kry
 | Hvor | Hvad | Hvor længe |
 |---|---|---|
 | **Brugerens cookie** (`lyd`) | Ét krypteret felt med valgt kommune, GO's session-cookies, lånernummer og pinkode (så serveren kan logge ind igen, når GO's session udløber efter cirka et døgn), navnet fra GO og enheds-id'et til lydbøger. | Indtil man logger ud, højst 180 dage |
-| **Telefonens browser** (localStorage) | Hvor langt man er nået i hver lydbog, den seneste lydbog, afspilningshastighed, valgt søgefilter, senest valgte kommune og om "Andre lån" er foldet ud. | Indtil browserdata slettes |
+| **Telefonens browser** (localStorage) | Hvor langt man er nået i hver lydbog, den seneste lydbog, afspilningshastighed, valgt søgefilter, valgt alder under Udforsk, senest valgte kommune og om "Andre lån" er foldet ud. | Indtil browserdata slettes |
 | **Serverens disk** | Kun en tilfældig hemmelighed (`secret`), som bruges til at kryptere cookies og beregne enheds-id'er. Ingen brugerliste, ingen sessioner. | Fast |
 | **Serverens hukommelse** | Kortlivede billetter til lydbogsafspilning (30 min), midlertidige Firebase-tokens (1 time), hvilke enheder der er registreret, tællere til hastighedsbegrænsning, tidspunkter for fejlede logins pr. IP, anonyme trafiktællere og kommunernes opsætning. | Forsvinder ved genstart |
 | **Serverens log** | Intet. Logning er slået fra som standard. | – |
@@ -125,10 +126,13 @@ Alt går gennem kommunens GO-side, fx `https://go.bibliotek.kk.dk/ap-service/…
 |---|---|
 | Søgning og værker | `POST /fbi`: DBC's FBI GraphQL (`searchWithPagination`, `getMaterial`, `getManifestationsByFaust`). Forespørgslerne ligger i `server/queries/`. |
 | Filtrering på type | FBI-filteret `materialTypesSpecific: ["lydbog (online)"]`. Søgningen bruger det som standard; filteret "Alt" søger uden. |
+| Udforsk efter alder | FBI-filtrene `age` og `year`. Aldersfacetten har én spand pr. årgang fra 2 til 16, skrevet `"for 8 år"`, og en spand rummer hver bog, hvis eget aldersinterval dækker den årgang — så den alder, man skriver, peger direkte på én spand. Over 16 år findes ingen spand, så der spørges efter `childrenOrAdults: ["til voksne"]` i stedet. |
 | Hjemlån og gebyrer | `GET /fbs/external/agencyid/patrons/patronid/loans/v2`, `GET …/patron/patronid/fees/v2` |
 | Reserveringer | `GET /fbs/external/v1/agencyid/patrons/patronid/reservations/v2`, `DELETE …/reservations?reservationid=` |
 | Digitale lån | `GET/POST /biblio/v1/loans` (lån med `{ "material_id": "<ISBN>" }`, kun lydbøger) |
 | Metadata og forsider for digitale titler | `GET /pubhub-adapter/v1/products/<ISBN>` (`productType` 2 er lydbog) |
+
+FBI kan ikke sortere: hverken `search` eller `complexSearch` tager et sorteringsargument. "Nye" er derfor et filter på udgivelsesår og ikke en sortering — Udforsk beder om indeværende og forrige år. `search` kræver desuden altid et søgeord, så Udforsk sender `*`, der matcher alt. Listen viser lydbogens eget udgivelsesår og ikke værkets år, for en indlæsning fra 2026 af en bog fra 1879 er stadig en ny lydbog.
 
 FBS-endpointsene er dokumenteret i den åbne OpenAPI-beskrivelse i [dpl-react](https://github.com/danskernesdigitalebibliotek/dpl-react) (`src/core/fbs/fbs-adapter.yaml`). Resten er fundet ved at se på den trafik, GO selv sender, når man bruger GO med sin egen konto.
 
