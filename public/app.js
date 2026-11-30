@@ -475,7 +475,22 @@ const player = {
     if (this.ready(loan)) return Promise.resolve(this.prepared);
     if (this.preparing?.loanId === loan.id) return this.preparing.p;
     const p = Promise.all([api('POST', `/audio/${loan.id}/ticket`), useHlsJs ? loadHlsJs() : null])
-      .then(([{ url }]) => (this.prepared = { loanId: loan.id, url, at: Date.now() }))
+      .then(async ([{ ticket, url, fetch: src }]) => {
+        // The playlist endpoint is blocked for the server's datacenter IP, so the playlist is
+        // fetched here from the phone's own connection — the same cross-origin call GO's web
+        // player makes — and handed to our same-origin ticket for the native HLS player.
+        const resp = await fetch(src.url, { headers: { Authorization: 'Bearer ' + src.token } });
+        if (!resp.ok) throw new ApiError(resp.status, resp.status === 403
+          ? 'Biblioteket afviste afspilning fra denne forbindelse.'
+          : `Kunne ikke hente lydbogen (${resp.status}).`);
+        const m3u8 = await resp.text();
+        const put = await fetch(`/api/audio/${ticket}/playlist`, {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' }, body: m3u8,
+        });
+        if (!put.ok) throw new ApiError(put.status, 'Kunne ikke klargøre lydbogen.');
+        return (this.prepared = { loanId: loan.id, url, at: Date.now() });
+      })
       .finally(() => { if (this.preparing?.p === p) this.preparing = null; updatePlayerView(); });
     this.preparing = { loanId: loan.id, p };
     return p;

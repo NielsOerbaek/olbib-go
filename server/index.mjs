@@ -28,6 +28,13 @@ const readBody = (req) => new Promise((resolve, reject) => {
   req.on('data', (c) => { size += c.length; if (size > 64_000) { reject(new HttpError(413, 'too large')); req.destroy(); } else chunks.push(c); });
   req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}); } catch { reject(new HttpError(400, 'bad json')); } });
 });
+// m3u8 playlists (one line per audio segment) run to a few hundred KB for a long book,
+// well past readBody's JSON cap, so the playlist upload reads raw text with its own limit.
+const readText = (req, cap = 4_000_000) => new Promise((resolve, reject) => {
+  let size = 0; const chunks = [];
+  req.on('data', (c) => { size += c.length; if (size > cap) { reject(new HttpError(413, 'too large')); req.destroy(); } else chunks.push(c); });
+  req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+});
 const cookieOf = (req) => Object.fromEntries((req.headers.cookie ?? '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }))[COOKIE];
 const setCookie = (res, v, maxAge = MAX_AGE) =>
   res.setHeader('set-cookie', `${COOKIE}=${v}; Path=/; HttpOnly; ${process.env.INSECURE_COOKIE ? "" : "Secure; "}SameSite=Lax; Max-Age=${maxAge}`);
@@ -305,19 +312,31 @@ const routes = [
     log('client', String(b.kind).slice(0, 20), String(b.detail).slice(0, 500), '|', String(b.ua).slice(0, 160));
     json(res, 200, {});
   }],
+  // Device prep runs here (not IP-blocked); the browser then fetches the playlist from its
+  // own connection and posts it back, and we serve it same-origin to the native HLS player.
   ['POST', /^\/api\/audio\/([\w-]+)\/ticket$/, async (req, res, m) => {
-    await clientFor(req, res); // auth check
+    const go = await clientFor(req, res); // auth check + client
+    const { token, url } = await go.audiobookStreamPrep(m[1]);
     const t = crypto.randomBytes(18).toString('base64url');
-    tickets.set(t, { cookie: cookieOf(req), checkoutId: m[1], exp: Date.now() + 30 * 60_000 });
-    json(res, 200, { url: `/api/audio/${t}.m3u8` });
+    tickets.set(t, { cookie: cookieOf(req), checkoutId: m[1], exp: Date.now() + 30 * 60_000, playlist: null });
+    json(res, 200, { ticket: t, url: `/api/audio/${t}.m3u8`, fetch: { url, token } });
+  }],
+  ['POST', /^\/api\/audio\/([\w-]+)\/playlist$/, async (req, res, m) => {
+    const t = tickets.get(m[1]);
+    if (!t || t.exp < Date.now()) throw new HttpError(404, 'ticket expired');
+    if (!store.unseal(t.cookie)) throw new HttpError(401, 'not logged in');
+    const text = await readText(req);
+    if (!text.startsWith('#EXTM3U')) throw new HttpError(400, 'unexpected playlist');
+    t.playlist = text;
+    json(res, 200, {});
   }],
   ['GET', /^\/api\/audio\/([\w-]+)\.m3u8$/, async (req, res, m) => {
     const t = tickets.get(m[1]);
     if (!t || t.exp < Date.now()) throw new HttpError(404, 'ticket expired');
     if (!store.unseal(t.cookie)) throw new HttpError(401, 'not logged in');
-    const playlist = t.playlist ?? (t.playlist = await (await clientFor({ headers: { cookie: `${COOKIE}=${t.cookie}` } }, null)).audiobookPlaylist(t.checkoutId));
+    if (!t.playlist) throw new HttpError(409, 'playlist ikke hentet endnu');
     res.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl', 'cache-control': 'no-store' });
-    res.end(playlist);
+    res.end(t.playlist);
   }],
 ];
 

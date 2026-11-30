@@ -151,11 +151,15 @@ export class GoClient {
     await this.fn('Devices-set_active', { data: { deviceId: this.state.deviceId } });
   }
 
-  async audiobookPlaylist(checkoutId) {
+  // WeDoBooks blocks the playlist endpoint from datacenter IPs (ours), but not from the
+  // user's phone, so the browser fetches the playlist itself — the same cross-origin call
+  // GO's own web player makes from the user's device. Everything that still works from the
+  // server (registering the device, marking the loan opened) is done here; the browser only
+  // needs the short-lived Firebase token and the URL to call.
+  async audiobookStreamPrep(checkoutId) {
     await this.ensureDevice();
     await this.fn('LoanManager-update_last_opened', { data: { id: checkoutId } }).catch(() => {});
-    const { text } = await this.fn('Streaming-audiobook_playlist', { query: { checkoutId } });
-    if (!text.startsWith('#EXTM3U')) throw new HttpError(502, 'unexpected playlist', text.slice(0, 200));
-    return text;
+    const token = await this.firebaseToken();
+    return { token, url: `${FN}/Streaming-audiobook_playlist?checkoutId=${encodeURIComponent(checkoutId)}` };
   }
 }

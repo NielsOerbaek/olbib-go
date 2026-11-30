@@ -50,6 +50,7 @@ Kort sagt: **serveren gemmer ingenting om brugerne.** Alt om et login ligger kry
 |---|---|---|
 | **Brugerens cookie** (`lyd`) | Ét krypteret felt med valgt kommune, GO's session-cookies, lånernummer og pinkode (så serveren kan logge ind igen, når GO's session udløber efter cirka et døgn), navnet fra GO og enheds-id'et til lydbøger. | Indtil man logger ud, højst 180 dage |
 | **Telefonens browser** (localStorage) | Hvor langt man er nået i hver lydbog, den seneste lydbog, afspilningshastighed, valgt søgefilter, valgt alder under Udforsk, senest valgte kommune og om "Andre lån" er foldet ud. | Indtil browserdata slettes |
+| **Telefonens browser** (kortvarigt, ikke gemt) | Et Firebase-ID-token til lydbogsafspilning, så browseren selv kan hente playlisten fra WeDoBooks. Gyldigt ca. en time, kun lydbogsadgang — ikke lånernummer eller pinkode. | Lever kun i hukommelsen under afspilning |
 | **Serverens disk** | Kun en tilfældig hemmelighed (`secret`), som bruges til at kryptere cookies og beregne enheds-id'er. Ingen brugerliste, ingen sessioner. | Fast |
 | **Serverens hukommelse** | Kortlivede billetter til lydbogsafspilning (30 min), midlertidige Firebase-tokens (1 time), hvilke enheder der er registreret, tællere til hastighedsbegrænsning, tidspunkter for fejlede logins pr. IP, anonyme trafiktællere og kommunernes opsætning. | Forsvinder ved genstart |
 | **Serverens log** | Intet. Logning er slået fra som standard. | – |
@@ -145,7 +146,11 @@ Lydbøger leveres af WeDoBooks via Firebase:
 3. Afspilleren registreres som en "enhed" (`Devices-add`, `Devices-set_active`). WeDoBooks tillader **højst 6 enheder pr. konto**, så Olbib Go bruger ét fast enheds-id pr. lånerkort (en HMAC af lånernummeret med en hemmelighed på serveren). Ellers ville hvert nyt login bruge en enhed.
 4. `Streaming-audiobook_playlist?checkoutId=…` returnerer en HLS-playliste (AES-128) med signerede URL'er til lydfiler og nøgle på WeDoBooks' CDN.
 
-Appen får playlisten fra sin egen server via en kortlivet billet-URL, og afspillerens `<audio>`-element henter selv lydfilerne fra CDN'et. Safari, også på iOS 16, afspiller HLS direkte. Andre browsere (Firefox, Chrome) bruger [hls.js](https://github.com/video-dev/hls.js), som kun hentes, når der er brug for det.
+**Playlisten hentes i browseren, ikke på serveren.** WeDoBooks afviser dette ét endpoint fra datacenter-IP'er (serveren kører hos Hetzner), men ikke fra en almindelig internetforbindelse. Derfor henter browseren selv playlisten direkte fra WeDoBooks — præcis det kald GO's egen web-afspiller laver fra brugerens enhed — og sender den tilbage til serverens kortlivede billet-URL, som afspilleren så bruger. Alt andet (enhedsregistrering, `update_last_opened`) kører stadig på serveren, for det er ikke IP-blokeret. Selve lydfilerne (signerede CDN-URL'er) har aldrig været blokeret og hentes direkte af afspilleren.
+
+Til det kald får browseren det kortlivede Firebase-ID-token (gyldigt ca. en time, kun til denne brugers lydbogsadgang — ikke lånernummer eller pinkode, som bliver på serveren). Det er samme opsætning som GO's egen webapp, der også holder tokenet i browseren.
+
+Afspillerens `<audio>`-element henter lydfilerne fra CDN'et. Safari, også på iOS 16, afspiller HLS direkte. Andre browsere (Firefox, Chrome) bruger [hls.js](https://github.com/video-dev/hls.js), som kun hentes, når der er brug for det.
 
 iOS tillader kun, at lyd startes direkte i et tryk. Billetten hentes derfor allerede, når afspilleren åbnes, så `play()` kan kaldes med det samme, når man trykker.
 
